@@ -1,0 +1,17 @@
+ para ver todos los puertos dispo
+ ls -l /dev/serial/by-id/
+
+para conectar a una nueva red wifi
+sudo nmcli device wifi connect "NOMBRE_WIFI" password "CONTRASEÑA"
+
+
+
+cuando no funciona el firefox 
+sudo apt update
+sudo apt install --reinstall snapd
+sudo systemctl restart snapd
+reboot
+
+
+para saber en que puerto esta la stm32 acm1 acm2
+ls -l /dev/serial/by-id/
