@@ -15,3 +15,7 @@ reboot
 
 para saber en que puerto esta la stm32 acm1 acm2
 ls -l /dev/serial/by-id/
+
+si sale este error> [FATAL] Imposible acceder al descriptor /dev/serial/by-id/usb-STMicroelectronics_STLINK-V3_002700423234511233353533-if02: [Errno 16] could not open port /dev/serial/by-id/usb-STMicroelectronics_STLINK-V3_002700423234511233353533-if02: [Errno 16] Device or resource busy: '/dev/serial/by-id/usb-STMicroelectronics_STLINK-V3_002700423234511233353533-if02'
+Accion correctiva: cierre Serial Monitor/otro proceso que use el puerto.HACER ESTO  >>>>> EN LA TERMINAL sudo lsof /dev/ttyACM0  LUEGO sudo kill PID Reemplaza PID por el número que obtuviste en el paso anterior.  Verifica que el puerto esté libre
+sudo fuser -v /dev/ttyACM0
