@@ -1,0 +1,33 @@
+# ------------------------------------------------------------------------------
+# 1. Artefactos de Compilación Embebida (Generados automáticamente)
+# ------------------------------------------------------------------------------
+build/
+bin/
+obj/
+CM7/build/
+CM4/build/
+*.elf
+*.bin
+*.hex
+*.map
+*.o
+*.d
+
+# ------------------------------------------------------------------------------
+# 2. Archivos Locales de IDEs y Entornos (Específicos de cada máquina)
+# ------------------------------------------------------------------------------
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+.vscode/*.log
+.vscode/.cmaketools*
+CMakeUserPresets.json
+.clangd/
+.cache/
+
+# ------------------------------------------------------------------------------
+# 3. Archivos Temporales del Sistema Operativo
+# ------------------------------------------------------------------------------
+.DS_Store
+Thumbs.db
