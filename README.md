@@ -20,8 +20,8 @@ Software que corre en la ZED Box para controlar los 8 motores del robot SARA, le
 | `sara_motores_sensores_unificado.py` | **Programa principal:** motores y sensores | **Sí**, directamente | HTTP 5000, WebSocket 8765, STM32, adaptador CAN |
 | `serial_ws_sensores_v4_autoport.py` | Probar solo los sensores | No | WebSocket 8765, STM32 |
 | `servidor_zedbox.py` | Probar que la web envía bien los datos | No, solo los muestra | HTTP 5000 |
-| `servidor_zedbox_completo.py` | Reenviar el ejercicio a la STM32 como JSON | Depende del firmware | HTTP 5000, STM32 |
-| `servidor_zedbox_final.py` | Reenviar el ejercicio a la STM32 como trama corta | Depende del firmware | HTTP 5000, STM32 |
+| `servidor_zedbox_completo.py` | Reenviar el ejercicio a la STM32 como JSON | No: el firmware actual ignora las órdenes | HTTP 5000, STM32 |
+| `servidor_zedbox_final.py` | Reenviar el ejercicio a la STM32 como trama corta | No: el firmware actual ignora las órdenes | HTTP 5000, STM32 |
 
 **Ejecuta uno a la vez.** Todos comparten algún puerto con el unificado. La única pareja sin puertos en común es `serial_ws_sensores_v4_autoport.py` con `servidor_zedbox.py`, útil para probar la web sin movimiento.
 
@@ -38,10 +38,10 @@ Motores:   página web ──HTTP :5000──> ZED Box ──Waveshare USB-CAN�
 
 Los dos caminos son independientes: **los sensores solo se muestran, no corrigen ni detienen el movimiento**.
 
-Los servidores `completo` y `final` usan otra arquitectura, en la que la STM32 tendría que mover los motores:
+Los servidores `completo` y `final` usan otra arquitectura, en la que la STM32 tendría que mover los motores. **Con el firmware actual (`firmware_stm32/`) no funciona:** la STM32 solo envía sensores, no lee lo que llega por el puerto del STLINK y no manda órdenes a los motores.
 
 ```text
-página web ──HTTP :5000──> ZED Box ──USB serie──> STM32 ──> ¿motores?
+página web ──HTTP :5000──> ZED Box ──USB serie──> STM32 ──✗ (no lee órdenes)
 ```
 
 ### Motores
@@ -66,9 +66,10 @@ pip install flask flask-cors pyserial numpy websockets
 Antes de arrancar:
 
 1. Deja todas las articulaciones en su posición 0°. El programa supone que empiezan ahí.
-2. Conecta la STM32 y el adaptador Waveshare. Sin el adaptador, el programa no arranca.
-3. Comprueba que el adaptador aparezca con el nombre que espera el código: `ls -l /dev/ttyCH341USB0`.
-4. Cierra los demás programas de SARA.
+2. Al encender o reiniciar la STM32, mantén las IMU quietas en la postura neutra unos 2 segundos. En ese tiempo toma el cero de los ángulos de cadera y rodilla.
+3. Conecta la STM32 y el adaptador Waveshare. Sin el adaptador, el programa no arranca.
+4. Comprueba que el adaptador aparezca con el nombre que espera el código: `ls -l /dev/ttyCH341USB0`.
+5. Cierra los demás programas de SARA.
 
 ```bash
 python3 sara_motores_sensores_unificado.py                # detecta la STM32
@@ -171,11 +172,32 @@ Las posiciones de `/api/estado` son las **enviadas**, no las medidas en el motor
 
 | Parte | Formato | Bytes | Contenido |
 |---|---|---|---|
-| Cabecera | `H B B I` | 8 | Marca, `flags`, tamaño de los datos y tiempo de la STM32 |
-| IMU | `21f` | 84 | 3 IMU × 7 valores: giro x/y/z, aceleración x/y/z y temperatura |
-| Presión | `12H B` | 25 | 12 sensores FSR y el indicador `stance` |
+| Cabecera | `H B B I` | 8 | Marca, `flags`, tamaño de los datos y contador de ciclos del procesador |
+| IMU | `21f` | 84 | 3 IMU × 7 valores: giro x/y/z (°/s), aceleración x/y/z (g) y un séptimo valor distinto en cada IMU |
+| Presión | `12H B` | 25 | 12 sensores FSR (lectura directa, sin convertir a newtons) y `stance`: 1 = pie apoyado, 0 = en el aire |
 
-`flags` indica qué trae el paquete: `0x01` IMU, `0x02` FSR, `0x03` ambos. A 115200 baudios caben como máximo unos 98 paquetes completos por segundo.
+> **⚠ El campo `temp` no es temperatura.** El programa publica con ese nombre el séptimo valor de cada IMU, que en el firmware es otra cosa:
+
+| Campo en la web | Dónde está la IMU | Qué contiene `temp` en realidad |
+|---|---|---|
+| `imu1` | Pelvis | Ángulo de cadera, en grados |
+| `imu2` | Muslo | Ángulo de rodilla, en grados |
+| `imu3` | Tibia | Tiempo de cálculo de la STM32, en ms (mal escalado, ver consultas) |
+
+**Orden de los FSR** (`fsr[0]` a `fsr[11]`), según el firmware:
+
+| Índice | Zona del pie | Índice | Zona del pie |
+|---|---|---|---|
+| 0 | Metatarso medial | 6 | Mediopié medial |
+| 1 | Dedo gordo (hallux) | 7 | Metatarso lateral |
+| 2 | Metatarso central | 8 | Retropié anterior |
+| 3 | Mediopié anterior | 9 | Talón anterior medial |
+| 4 | Mediopié anterior | 10 | Talón anterior lateral |
+| 5 | Falanges distales | 11 | Parte posterior del talón |
+
+- `flags` vale siempre `0x03` (IMU y FSR) en el firmware actual, aunque falle un sensor.
+- Si una IMU no responde, su aceleración llega en `0` y su giro en `-99`.
+- El firmware intenta enviar 100 paquetes por segundo, pero a 115200 baudios cada uno tarda 10,2 ms y no caben más de unos 98. Si el envío anterior no terminó, se salta el paquete, así que la frecuencia real puede bajar hasta cerca de 50. El valor `Freq` de la terminal muestra la real.
 
 **Cómo leer la terminal:**
 
@@ -183,6 +205,7 @@ Las posiciones de `/api/estado` son las **enviadas**, no las medidas en el motor
 |---|---|
 | `0 bytes/s` | No llega nada: revisa cable, puerto y firmware |
 | Hay bytes, pero no líneas `[PKT]` | Probablemente no coinciden los baudios o el formato |
+| `dt` con valores enormes | Es normal hoy: la terminal lo muestra como ms, pero son ciclos del procesador. Usa `Freq` |
 | `descartados_sync` sube sin parar | Se pierden o dañan datos; unos pocos al inicio son normales |
 | `[WS][FATAL]` | Falló el WebSocket: se leen sensores, pero la web no recibe nada |
 
@@ -194,6 +217,8 @@ Servidor de prueba. Recibe el ejercicio, lo muestra en la terminal y responde "E
 - `GET /api/estado` devuelve el último recibido.
 
 ### 4. `servidor_zedbox_completo.py`
+
+> Con el firmware actual, la STM32 ignora lo que envía este programa. Lo mismo ocurre con `servidor_zedbox_final.py`.
 
 Reenvía a la STM32 **el mismo JSON que recibe**, en una línea terminada en `\n`. Si falla el envío, reconecta y reintenta una vez.
 
@@ -280,13 +305,15 @@ Marca cada casilla cuando esté resuelta y anota la respuesta al lado.
 
 ### Hardware y firmware de la STM32
 
-- [ ] **¿La STM32 solo envía sensores o también recibe ejercicios?** Si solo envía sensores, `completo` y `final` no hacen falta.
-- [ ] **Si recibe ejercicios, ¿espera JSON o la trama `<...>`?** ¿Y cómo sabe qué articulación y lado mover?
-- [ ] **¿Qué hace con `{"cmd":"stop"}` y con `<0,0,0,0>`?** El segundo podría significar "detente" o "ve a 0°".
-- [ ] **¿Hay una o dos placas STM32?** Las notas mencionan ACM1 y ACM2, y los códigos usan puertos distintos.
-- [ ] **¿El formato del paquete coincide con el firmware?** Falta confirmar el orden de los valores, las unidades y que el tiempo esté en milisegundos.
-- [ ] **¿Dónde está cada IMU y cada FSR?** El código solo sugiere que la IMU 1 está en la pelvis. Falta también el significado de los valores de `stance`.
-- [ ] **¿Qué modelo de motor se usa?** Hay que comparar con su manual los rangos del código: ±12,5 rad, ±30 rad/s y ±18 de torque.
+- [x] **¿La STM32 solo envía sensores o también recibe ejercicios?** Solo envía sensores. No lee el puerto del STLINK ni manda órdenes por CAN.
+- [x] **¿Espera JSON o la trama `<...>`?** Ninguna de las dos.
+- [x] **¿Qué hace con `{"cmd":"stop"}` y con `<0,0,0,0>`?** Nada. **`/api/stop` de `completo` y `final` no detiene el robot**, aunque responda "ok".
+- [x] **¿El formato del paquete coincide con el firmware?** Sí en tamaño y orden. No en dos significados: `temp` no es temperatura y el tiempo no está en milisegundos.
+- [x] **¿Dónde está cada IMU y cada FSR?** Pelvis, muslo y tibia; los FSR están en la tabla del [programa de sensores](#2-serial_ws_sensores_v4_autoportpy).
+- [ ] **¿La placa tiene grabado este mismo firmware?** Las respuestas marcadas salen del código del repositorio, no de la placa.
+- [ ] **¿En qué pierna están las IMU y la plantilla?** El firmware lee una sola pierna y un solo pie. Un script (`view_imu.py`) dice "Muslo Derecho", pero falta confirmarlo.
+- [ ] **¿ACM1 y ACM2 son la misma placa?** El firmware también activa el USB propio de la STM32, que podría aparecer como un segundo `ttyACM`. Por ese USB guarda lo que recibe, pero nada lo usa.
+- [ ] **¿Qué modelo de motor se usa?** El firmware menciona la marca CubeMars, pero no el modelo. Hay que comparar con su manual los rangos del código: ±12,5 rad, ±30 rad/s y ±18 de torque.
 - [ ] **¿El adaptador siempre aparece como `/dev/ttyCH341USB0`?** Está fijo en el código. En otro equipo puede aparecer como `/dev/ttyUSB0`.
 
 ### Movimientos
@@ -306,11 +333,15 @@ Marca cada casilla cuando esté resuelta y anota la respuesta al lado.
 
 - [ ] **Unificado:** si una rutina falla en movimiento, `/api/estado` puede mostrar `fase: "Error"` junto con 100 % y "completada correctamente" en el historial.
 - [ ] **Sensores:** no se reconecta si se desconecta el USB, no verifica los datos con un CRC y puede seguir publicando el último valor de una IMU o FSR que dejó de llegar.
+- [ ] **Sensores:** renombrar `temp` como ángulo de cadera, ángulo de rodilla y tiempo de cálculo, en el código y en la web.
+- [ ] **Sensores:** convertir `timestamp` a milisegundos antes de calcular `dt`. El firmware configura el procesador a 64 MHz, así que serían 64 000 ciclos por ms y el contador vuelve a cero cada 67 s.
+- [ ] **Firmware:** el tiempo de cálculo se obtiene suponiendo 480 MHz, pero el reloj configurado es de 64 MHz. El valor enviado sale unas 7,5 veces menor que el real.
+- [ ] **Firmware:** subir los baudios, también en Python, para que quepan los 100 paquetes por segundo.
 - [ ] **`servidor_zedbox.py`:** cambiar `debug=True` por `debug=False`, porque está abierto a toda la red. Un dato inválido como `"repeticiones": "abc"` da error 500 en vez de 400.
 - [ ] **`servidor_zedbox_completo.py`:** `to_int`, `to_float` y `velocidad_a_nivel` no se usan. No valida los valores antes de enviarlos.
 - [ ] **`servidor_zedbox_final.py`:** hay un `3` suelto en `parse_args()`. No causa error, pero conviene borrarlo. Tampoco valida los valores.
-- [ ] **¿Qué archivos se conservan?** Si la STM32 no recibe ejercicios, convendría archivar `completo` y `final` para evitar confusiones.
+- [ ] **¿Qué archivos se conservan?** Como la STM32 no recibe ejercicios, conviene archivar `completo` y `final`, salvo que se decida programar esa función en el firmware.
 
 ---
 
-**Cómo se revisó:** el contenido sale de leer los cinco códigos. Las respuestas de las API se probaron en simulación, sin robot, STM32 ni motores conectados. La lectura de sensores y todo lo que depende del hardware siguen sin comprobarse.
+**Cómo se revisó:** el contenido sale de leer los cinco códigos y el firmware del repositorio (commit `02241b1`), sin compilarlo. Las respuestas de las API se probaron en simulación, sin robot, STM32 ni motores conectados. La lectura de sensores y todo lo que depende del hardware siguen sin comprobarse.
